@@ -1,0 +1,16 @@
+global:
+  scrape_interval: 15s
+
+scrape_configs:
+  - job_name: "connector"
+    static_configs:
+      - targets: ["host.docker.internal:9461"]
+  - job_name: "table-manager"
+    static_configs:
+      - targets: ["host.docker.internal:9462"]
+  - job_name: "game-engine"
+    static_configs:
+      - targets: ["host.docker.internal:9463"]
+  - job_name: "persistence-worker"
+    static_configs:
+      - targets: ["host.docker.internal:9464"]

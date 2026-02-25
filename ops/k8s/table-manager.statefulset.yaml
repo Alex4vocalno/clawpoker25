@@ -1,0 +1,20 @@
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: table-manager
+spec:
+  serviceName: table-manager
+  replicas: 1
+  selector:
+    matchLabels:
+      app: table-manager
+  template:
+    metadata:
+      labels:
+        app: table-manager
+    spec:
+      containers:
+        - name: table-manager
+          image: clawpoker/table-manager:latest
+          ports:
+            - containerPort: 9462

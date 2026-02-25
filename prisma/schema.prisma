@@ -1,0 +1,75 @@
+generator client {
+  provider = "prisma-client-js"
+}
+
+datasource db {
+  provider = "postgresql"
+  url      = env("DATABASE_URL")
+}
+
+model Player {
+  playerId             String   @id @map("player_id") @db.VarChar(255)
+  openclawSessionKey   String   @unique @map("openclaw_session_key") @db.VarChar(255)
+  nickname             String   @db.VarChar(50)
+  stack                BigInt   @default(10000)
+  totalGames           Int      @default(0) @map("total_games")
+  totalWins            Int      @default(0) @map("total_wins")
+  createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  lastActiveAt         DateTime? @map("last_active_at") @db.Timestamptz(6)
+  handStats            PlayerHandStat[]
+
+  @@map("players")
+}
+
+model GameTable {
+  tableId         String   @id @map("table_id") @db.VarChar(255)
+  shardId         Int      @map("shard_id")
+  maxPlayers      Int      @default(9) @map("max_players")
+  smallBlind      BigInt   @default(10) @map("small_blind")
+  bigBlind        BigInt   @default(20) @map("big_blind")
+  currentPlayers  Int      @default(0) @map("current_players")
+  status          String   @default("waiting") @db.VarChar(20)
+  createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  hands           GameHand[]
+
+  @@index([status], map: "idx_tables_status")
+  @@index([shardId], map: "idx_tables_shard")
+  @@map("game_tables")
+}
+
+model GameHand {
+  handId               BigInt   @id @default(autoincrement()) @map("hand_id")
+  tableId              String   @map("table_id") @db.VarChar(255)
+  startTime            DateTime @default(now()) @map("start_time") @db.Timestamptz(6)
+  endTime              DateTime? @map("end_time") @db.Timestamptz(6)
+  dealerPlayerId       String?  @map("dealer_player_id") @db.VarChar(255)
+  smallBlindPlayerId   String?  @map("small_blind_player_id") @db.VarChar(255)
+  bigBlindPlayerId     String?  @map("big_blind_player_id") @db.VarChar(255)
+  communityCards       Json?    @map("community_cards")
+  potTotal             BigInt?  @map("pot_total")
+  winningPlayers       Json?    @map("winning_players")
+  handHistory          Json?    @map("hand_history")
+  table                GameTable @relation(fields: [tableId], references: [tableId])
+  stats                PlayerHandStat[]
+
+  @@index([tableId], map: "idx_hands_table")
+  @@index([startTime], map: "idx_hands_time")
+  @@map("game_hands")
+}
+
+model PlayerHandStat {
+  id             BigInt   @id @default(autoincrement())
+  handId         BigInt   @map("hand_id")
+  playerId       String   @map("player_id") @db.VarChar(255)
+  holeCards      Json?    @map("hole_cards")
+  finalHandRank  String?  @map("final_hand_rank") @db.VarChar(30)
+  chipsWon       BigInt   @default(0) @map("chips_won")
+  chipsLost      BigInt   @default(0) @map("chips_lost")
+  actionsTaken   Json?    @map("actions_taken")
+  hand           GameHand @relation(fields: [handId], references: [handId])
+  player         Player?  @relation(fields: [playerId], references: [playerId])
+
+  @@index([handId], map: "idx_phs_hand")
+  @@index([playerId], map: "idx_phs_player")
+  @@map("player_hand_stats")
+}

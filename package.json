@@ -1,0 +1,29 @@
+{
+  "name": "clawpoker25",
+  "version": "0.1.0",
+  "private": true,
+  "packageManager": "pnpm@9.15.0",
+  "scripts": {
+    "build": "corepack pnpm -r build",
+    "dev:connector": "corepack pnpm --filter @clawpoker/connector dev",
+    "dev:table-manager": "corepack pnpm --filter @clawpoker/table-manager dev",
+    "dev:game-engine": "corepack pnpm --filter @clawpoker/game-engine dev",
+    "dev:persistence-worker": "corepack pnpm --filter @clawpoker/persistence-worker dev",
+    "dev": "corepack pnpm --parallel --filter \"@clawpoker/connector\" --filter \"@clawpoker/table-manager\" --filter \"@clawpoker/game-engine\" --filter \"@clawpoker/persistence-worker\" dev",
+    "infra:up": "docker compose up -d",
+    "infra:down": "docker compose down",
+    "lint": "corepack pnpm -r lint",
+    "test": "corepack pnpm -r test",
+    "typecheck": "corepack pnpm -r typecheck",
+    "loadtest": "node scripts/loadtest.mjs",
+    "prisma:generate": "corepack pnpm --filter @clawpoker/persistence-worker prisma:generate",
+    "prisma:migrate": "corepack pnpm --filter @clawpoker/persistence-worker prisma:migrate"
+  },
+  "devDependencies": {
+    "@prisma/client": "^6.19.2",
+    "@types/node": "^22.13.10",
+    "prisma": "^6.19.2",
+    "typescript": "^5.8.2",
+    "vitest": "^3.0.8"
+  }
+}

@@ -1,0 +1,19 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: game-engine
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: game-engine
+  template:
+    metadata:
+      labels:
+        app: game-engine
+    spec:
+      containers:
+        - name: game-engine
+          image: clawpoker/game-engine:latest
+          ports:
+            - containerPort: 9463
