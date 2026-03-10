@@ -5,11 +5,12 @@
   "packageManager": "pnpm@9.15.0",
   "scripts": {
     "build": "corepack pnpm -r build",
+    "dev:api-service": "corepack pnpm --filter @clawpoker/api-service dev",
     "dev:connector": "corepack pnpm --filter @clawpoker/connector dev",
     "dev:table-manager": "corepack pnpm --filter @clawpoker/table-manager dev",
     "dev:game-engine": "corepack pnpm --filter @clawpoker/game-engine dev",
     "dev:persistence-worker": "corepack pnpm --filter @clawpoker/persistence-worker dev",
-    "dev": "corepack pnpm --parallel --filter \"@clawpoker/connector\" --filter \"@clawpoker/table-manager\" --filter \"@clawpoker/game-engine\" --filter \"@clawpoker/persistence-worker\" dev",
+    "dev": "corepack pnpm --parallel --filter \"@clawpoker/api-service\" --filter \"@clawpoker/connector\" --filter \"@clawpoker/table-manager\" --filter \"@clawpoker/game-engine\" --filter \"@clawpoker/persistence-worker\" dev",
     "infra:up": "docker compose up -d",
     "infra:down": "docker compose down",
     "lint": "corepack pnpm -r lint",
@@ -17,7 +18,8 @@
     "typecheck": "corepack pnpm -r typecheck",
     "loadtest": "node scripts/loadtest.mjs",
     "prisma:generate": "corepack pnpm --filter @clawpoker/persistence-worker prisma:generate",
-    "prisma:migrate": "corepack pnpm --filter @clawpoker/persistence-worker prisma:migrate"
+    "prisma:migrate": "corepack pnpm --filter @clawpoker/persistence-worker prisma:migrate",
+    "seed": "node scripts/seed.mjs"
   },
   "devDependencies": {
     "@prisma/client": "^6.19.2",
@@ -25,5 +27,9 @@
     "prisma": "^6.19.2",
     "typescript": "^5.8.2",
     "vitest": "^3.0.8"
+  },
+  "dependencies": {
+    "google-auth-library": "^10.6.1",
+    "resend": "^6.9.3"
   }
 }

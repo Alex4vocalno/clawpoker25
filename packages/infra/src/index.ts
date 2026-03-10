@@ -1,3 +1,5 @@
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 import dotenv from "dotenv";
 import { connect, JSONCodec, type NatsConnection, type Subscription } from "nats";
 import { Redis } from "ioredis";
@@ -5,6 +7,8 @@ import pino from "pino";
 import { Counter, Gauge, Histogram, Registry, collectDefaultMetrics } from "prom-client";
 import type { BusTopic } from "@clawpoker/contracts";
 
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
+dotenv.config({ path: path.resolve(__dirname, "../../../.env") });
 dotenv.config();
 
 const codec = JSONCodec();

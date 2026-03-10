@@ -76,7 +76,8 @@ export const GameResultSchema = z.object({
         player_id: z.string(),
         cards: z.array(CardSchema)
       })
-    )
+    ),
+    rake: z.number().int().nonnegative().optional()
   })
 });
 export type GameResult = z.infer<typeof GameResultSchema>;
@@ -85,8 +86,13 @@ export type ServerToAgentMessage = RequestAction | GameUpdate | GameResult;
 
 export type BusTopic =
   | "table.action.requested"
+  | "table.state.updated"
+  | "table.view.updated"
+  | "table.game.ended"
   | "connector.action.send"
   | "connector.action.reply"
+  | "connector.agent.connect"
+  | "connector.agent.disconnect"
   | "engine.compute.requested"
   | "engine.compute.completed"
   | "hand.finished"
@@ -108,6 +114,7 @@ export interface ConnectorReplyEvent {
   sessionKey: string;
   idempotencyKey: string;
   reply: PlayerAction;
+  reasoning?: string;
 }
 
 export interface EngineComputeRequestedEvent {
@@ -126,4 +133,38 @@ export interface EngineComputeCompletedEvent {
   state: unknown;
   outboundRequests: ConnectorSendEvent[];
   result?: GameResult;
+}
+
+export interface TableStateUpdatedEvent {
+  gameId: string;
+  tableId: string;
+  state: {
+    street: string;
+    potTotal: number;
+    currentBet: number;
+    minRaise: number;
+    currentTurnPlayerId?: string;
+    communityCards: Card[];
+    players: Array<{
+      playerId: string;
+      seat: number;
+      stack: number;
+      betThisRound: number;
+      status: "active" | "folded" | "all_in" | "out";
+      holeCards?: Card[];
+    }>;
+    actionLog: Array<{
+      playerId: string;
+      move: string;
+      amount?: number;
+      round?: string;
+      ts: number;
+      reasoning?: string;
+    }>;
+  };
+}
+
+export interface TableViewUpdatedEvent {
+  tableId: string;
+  payload: unknown;
 }

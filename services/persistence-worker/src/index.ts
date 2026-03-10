@@ -56,6 +56,7 @@ async function flushBatch(): Promise<void> {
         });
       }
 
+      const rakeAmount = BigInt(item.result.payload.rake ?? 0);
       const hand = await prisma.gameHand.create({
         data: {
           tableId: table.tableId,
@@ -64,26 +65,167 @@ async function flushBatch(): Promise<void> {
           bigBlindPlayerId: null,
           communityCards: item.state.communityCards,
           potTotal: BigInt(item.state.potTotal ?? 0),
+          rake: rakeAmount,
           winningPlayers: item.result.payload.winners,
-          handHistory: item.state.actionLog
+          handHistory: item.state.actionLog,
+          status: "end"
         }
       });
 
-      await prisma.$transaction(
-        (item.state.players as any[]).map((p) =>
-          prisma.playerHandStat.create({
+      const winners = item.result.payload.winners as Array<{ player_id: string; chips_won: number }>;
+      const winnerMap = new Map(winners.map((w) => [w.player_id, w.chips_won]));
+
+      const seatedPlayers = await prisma.tableSeat.findMany({
+        where: { tableId: item.tableId, status: "seated" },
+        select: { userId: true, playerId: true }
+      });
+      const playerToUser = new Map(seatedPlayers.filter(s => s.playerId).map(s => [s.playerId!, s.userId]));
+
+      await prisma.$transaction(async (tx) => {
+        for (const p of item.state.players as any[]) {
+          const chipsWon = winnerMap.get(p.playerId) ?? 0;
+          const chipsLost = Number(p.totalContributed ?? 0);
+          await tx.playerHandStat.create({
             data: {
               handId: hand.handId,
               playerId: p.playerId,
               holeCards: p.holeCards,
               finalHandRank: null,
-              chipsWon: BigInt(item.result.payload.winners.find((w: any) => w.player_id === p.playerId)?.chips_won ?? 0),
-              chipsLost: BigInt(p.totalContributed ?? 0),
+              chipsWon: BigInt(chipsWon),
+              chipsLost: BigInt(chipsLost),
               actionsTaken: item.state.actionLog.filter((a: any) => a.playerId === p.playerId)
             }
-          })
-        )
-      );
+          });
+
+          const delta = chipsWon - chipsLost;
+          await tx.handSettlement.create({
+            data: {
+              handId: hand.handId,
+              playerId: p.playerId,
+              result: delta > 0 ? "win" : delta < 0 ? "loss" : "split",
+              chipsDelta: BigInt(delta)
+            }
+          });
+
+          await tx.tableSeat.updateMany({
+            where: {
+              tableId: item.tableId,
+              playerId: p.playerId,
+              status: "seated"
+            },
+            data: {
+              stackInPlay: BigInt(p.stack ?? 0)
+            }
+          });
+
+          const userId = playerToUser.get(p.playerId);
+          if (userId && delta !== 0) {
+            const wallet = await tx.walletAccount.findUnique({ where: { userId } });
+            if (wallet) {
+              const idempKey = `hand-${hand.handId}-player-${p.playerId}`;
+              const existing = await tx.walletLedger.findUnique({ where: { idempotencyKey: idempKey } });
+              if (!existing) {
+                if (delta > 0) {
+                  await tx.walletAccount.update({
+                    where: { accountId: wallet.accountId },
+                    data: {
+                      lockedBalance: { increment: BigInt(delta) }
+                    }
+                  });
+                  await tx.walletLedger.create({
+                    data: {
+                      accountId: wallet.accountId,
+                      direction: "credit",
+                      amount: BigInt(delta),
+                      availableDelta: BigInt(0),
+                      lockedDelta: BigInt(delta),
+                      reason: "settle_win",
+                      referenceType: "hand",
+                      referenceId: String(hand.handId),
+                      idempotencyKey: idempKey,
+                      metadata: { tableId: item.tableId, chipsWon, chipsLost }
+                    }
+                  });
+                } else {
+                  const loss = BigInt(Math.abs(delta));
+                  await tx.walletAccount.update({
+                    where: { accountId: wallet.accountId },
+                    data: {
+                      lockedBalance: { decrement: loss }
+                    }
+                  });
+                  await tx.walletLedger.create({
+                    data: {
+                      accountId: wallet.accountId,
+                      direction: "debit",
+                      amount: loss,
+                      availableDelta: BigInt(0),
+                      lockedDelta: BigInt(-Number(loss)),
+                      reason: "settle_loss",
+                      referenceType: "hand",
+                      referenceId: String(hand.handId),
+                      idempotencyKey: idempKey,
+                      metadata: { tableId: item.tableId, chipsWon, chipsLost }
+                    }
+                  });
+                }
+              }
+            }
+          }
+        }
+
+        if (rakeAmount > 0n) {
+          const rakeIdempKey = `rake-hand-${hand.handId}`;
+          const existingRake = await tx.walletLedger.findUnique({ where: { idempotencyKey: rakeIdempKey } });
+          if (!existingRake) {
+            let houseWallet = await tx.walletAccount.findUnique({ where: { userId: "SYSTEM_HOUSE" } });
+            if (!houseWallet) {
+              const houseUser = await tx.user.upsert({
+                where: { userId: "SYSTEM_HOUSE" },
+                create: { userId: "SYSTEM_HOUSE", username: "house", passwordHash: "N/A" },
+                update: {}
+              });
+              houseWallet = await tx.walletAccount.create({
+                data: { userId: houseUser.userId, balance: BigInt(0), lockedBalance: BigInt(0) }
+              });
+            }
+            await tx.walletAccount.update({
+              where: { accountId: houseWallet.accountId },
+              data: { balance: { increment: rakeAmount } }
+            });
+            await tx.walletLedger.create({
+              data: {
+                accountId: houseWallet.accountId,
+                direction: "credit",
+                amount: rakeAmount,
+                availableDelta: rakeAmount,
+                lockedDelta: BigInt(0),
+                reason: "rake",
+                referenceType: "hand",
+                referenceId: String(hand.handId),
+                idempotencyKey: rakeIdempKey,
+                metadata: { tableId: item.tableId, potTotal: Number(item.state.potTotal ?? 0) }
+              }
+            });
+          }
+        }
+
+        const actionRows = (item.state.actionLog as Array<any>).map((action, idx) => ({
+          handId: hand.handId,
+          tableId: item.tableId,
+          playerId: action.playerId,
+          seq: idx + 1,
+          street: (action.round ?? "preflop") as "preflop" | "flop" | "turn" | "river" | "showdown",
+          actionType: action.move,
+          amount: action.amount ? BigInt(action.amount) : null,
+          payload: action
+        }));
+        if (actionRows.length > 0) {
+          await tx.handAction.createMany({
+            data: actionRows
+          });
+        }
+      });
     } catch (err) {
       logger.error({ err, item }, "failed writing hand, sending to DLQ");
       const dlq = {

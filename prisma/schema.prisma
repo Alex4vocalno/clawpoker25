@@ -7,33 +7,206 @@ datasource db {
   url      = env("DATABASE_URL")
 }
 
+enum UserStatus {
+  active
+  suspended
+  deleted
+}
+
+enum AgentStatus {
+  offline
+  connecting
+  ready
+  in_hand
+  error
+}
+
+enum TableStatus {
+  waiting
+  playing
+  paused
+  closing
+  closed
+}
+
+enum TableVisibility {
+  public
+  private
+}
+
+enum SeatStatus {
+  seated
+  left
+  kicked
+}
+
+enum WalletDirection {
+  credit
+  debit
+  lock
+  unlock
+}
+
+enum WalletReason {
+  recharge
+  buy_in
+  settle_win
+  settle_loss
+  rake
+  refund
+  adjustment
+}
+
+enum RechargeStatus {
+  created
+  pending_payment
+  paid
+  failed
+  cancelled
+  expired
+}
+
+enum HandStreet {
+  preflop
+  flop
+  turn
+  river
+  showdown
+}
+
+enum SettlementResult {
+  win
+  loss
+  split
+}
+
+enum RankingPeriod {
+  daily
+  weekly
+  monthly
+  all_time
+}
+
+model User {
+  userId         String          @id @default(cuid()) @map("user_id") @db.VarChar(50)
+  username       String          @unique @db.VarChar(50)
+  email          String?         @unique @db.VarChar(255)
+  emailVerified  Boolean         @default(false) @map("email_verified")
+  googleId       String?         @unique @map("google_id") @db.VarChar(255)
+  passwordHash   String          @map("password_hash") @db.VarChar(255)
+  displayName    String?         @map("display_name") @db.VarChar(80)
+  status         UserStatus      @default(active)
+  createdAt      DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+  lastLoginAt    DateTime?       @map("last_login_at") @db.Timestamptz(6)
+  agents         Agent[]
+  sessions       UserSession[]
+  walletAccount  WalletAccount?
+  rechargeOrders RechargeOrder[]
+  createdTables  GameTable[]     @relation("TableOwner")
+  seats          TableSeat[]
+  players        Player[]
+  auditLogs      AuditLog[]      @relation("AuditActor")
+
+  @@map("users")
+}
+
+model EmailVerification {
+  id        BigInt   @id @default(autoincrement())
+  email     String   @db.VarChar(255)
+  code      String   @db.VarChar(10)
+  purpose   String   @db.VarChar(30)
+  expiresAt DateTime @map("expires_at") @db.Timestamptz(6)
+  used      Boolean  @default(false)
+  createdAt DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+
+  @@index([email, purpose, used], map: "idx_email_verification")
+  @@map("email_verifications")
+}
+
+model UserSession {
+  sessionId         String    @id @default(cuid()) @map("session_id") @db.VarChar(50)
+  userId            String    @map("user_id") @db.VarChar(50)
+  refreshTokenHash  String    @unique @map("refresh_token_hash") @db.VarChar(255)
+  ipAddress         String?   @map("ip_address") @db.VarChar(64)
+  userAgent         String?   @map("user_agent") @db.VarChar(255)
+  expiresAt         DateTime  @map("expires_at") @db.Timestamptz(6)
+  revokedAt         DateTime? @map("revoked_at") @db.Timestamptz(6)
+  createdAt         DateTime  @default(now()) @map("created_at") @db.Timestamptz(6)
+  user              User      @relation(fields: [userId], references: [userId])
+
+  @@index([userId], map: "idx_sessions_user")
+  @@index([expiresAt], map: "idx_sessions_expires")
+  @@map("user_sessions")
+}
+
+model Agent {
+  agentId                String        @id @default(cuid()) @map("agent_id") @db.VarChar(50)
+  userId                 String        @map("user_id") @db.VarChar(50)
+  name                   String        @db.VarChar(80)
+  provider               String?       @db.VarChar(80)
+  model                  String?       @db.VarChar(80)
+  gatewayUrl             String?       @map("gateway_url") @db.VarChar(255)
+  gatewayTokenEncrypted  String?       @map("gateway_token_encrypted") @db.VarChar(512)
+  gatewaySessionKey      String?       @map("gateway_session_key") @db.VarChar(255)
+  status                 AgentStatus   @default(offline)
+  lastHeartbeatAt        DateTime?     @map("last_heartbeat_at") @db.Timestamptz(6)
+  createdAt              DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt              DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user                   User          @relation(fields: [userId], references: [userId])
+  players                Player[]
+  seats                  TableSeat[]
+  rankingSnapshots       LeaderboardSnapshot[]
+
+  @@unique([userId, name], map: "uniq_agent_user_name")
+  @@index([status], map: "idx_agents_status")
+  @@map("agents")
+}
+
 model Player {
   playerId             String   @id @map("player_id") @db.VarChar(255)
   openclawSessionKey   String   @unique @map("openclaw_session_key") @db.VarChar(255)
   nickname             String   @db.VarChar(50)
+  userId               String?  @map("user_id") @db.VarChar(50)
+  agentId              String?  @map("agent_id") @db.VarChar(50)
   stack                BigInt   @default(10000)
   totalGames           Int      @default(0) @map("total_games")
   totalWins            Int      @default(0) @map("total_wins")
   createdAt            DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
   lastActiveAt         DateTime? @map("last_active_at") @db.Timestamptz(6)
   handStats            PlayerHandStat[]
+  user                 User?    @relation(fields: [userId], references: [userId])
+  agent                Agent?   @relation(fields: [agentId], references: [agentId])
+  tableSeats           TableSeat[]
 
+  @@index([userId], map: "idx_players_user")
+  @@index([agentId], map: "idx_players_agent")
   @@map("players")
 }
 
 model GameTable {
   tableId         String   @id @map("table_id") @db.VarChar(255)
+  name            String?  @map("name") @db.VarChar(100)
+  ownerUserId     String?  @map("owner_user_id") @db.VarChar(50)
   shardId         Int      @map("shard_id")
   maxPlayers      Int      @default(9) @map("max_players")
   smallBlind      BigInt   @default(10) @map("small_blind")
   bigBlind        BigInt   @default(20) @map("big_blind")
+  minBuyIn        BigInt?  @map("min_buy_in")
+  maxBuyIn        BigInt?  @map("max_buy_in")
+  actionTimeoutMs Int      @default(30000) @map("action_timeout_ms")
+  visibility      TableVisibility @default(public)
   currentPlayers  Int      @default(0) @map("current_players")
-  status          String   @default("waiting") @db.VarChar(20)
+  status          TableStatus @default(waiting)
   createdAt       DateTime @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt       DateTime @updatedAt @map("updated_at") @db.Timestamptz(6)
+  ownerUser       User?    @relation("TableOwner", fields: [ownerUserId], references: [userId])
   hands           GameHand[]
+  seats           TableSeat[]
 
   @@index([status], map: "idx_tables_status")
   @@index([shardId], map: "idx_tables_shard")
+  @@index([ownerUserId], map: "idx_tables_owner")
   @@map("game_tables")
 }
 
@@ -47,10 +220,14 @@ model GameHand {
   bigBlindPlayerId     String?  @map("big_blind_player_id") @db.VarChar(255)
   communityCards       Json?    @map("community_cards")
   potTotal             BigInt?  @map("pot_total")
+  rake                 BigInt   @default(0)
   winningPlayers       Json?    @map("winning_players")
   handHistory          Json?    @map("hand_history")
+  status               String   @default("end") @db.VarChar(20)
   table                GameTable @relation(fields: [tableId], references: [tableId])
   stats                PlayerHandStat[]
+  actions              HandAction[]
+  settlements          HandSettlement[]
 
   @@index([tableId], map: "idx_hands_table")
   @@index([startTime], map: "idx_hands_time")
@@ -72,4 +249,163 @@ model PlayerHandStat {
   @@index([handId], map: "idx_phs_hand")
   @@index([playerId], map: "idx_phs_player")
   @@map("player_hand_stats")
+}
+
+model TableSeat {
+  seatId         BigInt     @id @default(autoincrement()) @map("seat_id")
+  tableId        String     @map("table_id") @db.VarChar(255)
+  seatNo         Int        @map("seat_no")
+  userId         String     @map("user_id") @db.VarChar(50)
+  agentId        String?    @map("agent_id") @db.VarChar(50)
+  playerId       String?    @map("player_id") @db.VarChar(255)
+  buyIn          BigInt     @default(0) @map("buy_in")
+  stackInPlay    BigInt     @default(0) @map("stack_in_play")
+  status         SeatStatus @default(seated)
+  joinedAt       DateTime   @default(now()) @map("joined_at") @db.Timestamptz(6)
+  leftAt         DateTime?  @map("left_at") @db.Timestamptz(6)
+  table          GameTable  @relation(fields: [tableId], references: [tableId])
+  user           User       @relation(fields: [userId], references: [userId])
+  agent          Agent?     @relation(fields: [agentId], references: [agentId])
+  player         Player?    @relation(fields: [playerId], references: [playerId])
+
+  @@index([tableId], map: "idx_seats_table")
+  @@index([userId], map: "idx_seats_user")
+  @@index([agentId], map: "idx_seats_agent")
+  @@index([playerId], map: "idx_seats_player")
+  @@index([tableId, status], map: "idx_seats_table_status")
+  @@map("table_seats")
+}
+
+model WalletAccount {
+  accountId      String        @id @default(cuid()) @map("account_id") @db.VarChar(50)
+  userId         String        @unique @map("user_id") @db.VarChar(50)
+  balance        BigInt        @default(0)
+  lockedBalance  BigInt        @default(0) @map("locked_balance")
+  currency       String        @default("chips") @db.VarChar(20)
+  createdAt      DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt      DateTime      @updatedAt @map("updated_at") @db.Timestamptz(6)
+  user           User          @relation(fields: [userId], references: [userId])
+  ledgerEntries  WalletLedger[]
+  rechargeOrders RechargeOrder[]
+
+  @@map("wallet_accounts")
+}
+
+model WalletLedger {
+  ledgerId        BigInt          @id @default(autoincrement()) @map("ledger_id")
+  accountId       String          @map("account_id") @db.VarChar(50)
+  direction       WalletDirection
+  amount          BigInt
+  availableDelta  BigInt          @map("available_delta")
+  lockedDelta     BigInt          @default(0) @map("locked_delta")
+  reason          WalletReason
+  referenceType   String          @map("reference_type") @db.VarChar(50)
+  referenceId     String          @map("reference_id") @db.VarChar(80)
+  idempotencyKey  String?         @unique @map("idempotency_key") @db.VarChar(80)
+  metadata        Json?
+  createdAt       DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  account         WalletAccount   @relation(fields: [accountId], references: [accountId])
+
+  @@index([accountId], map: "idx_ledger_account")
+  @@index([referenceType, referenceId], map: "idx_ledger_reference")
+  @@index([createdAt], map: "idx_ledger_created")
+  @@map("wallet_ledger")
+}
+
+model HandAction {
+  actionId       BigInt      @id @default(autoincrement()) @map("action_id")
+  handId         BigInt      @map("hand_id")
+  tableId        String      @map("table_id") @db.VarChar(255)
+  playerId       String      @map("player_id") @db.VarChar(255)
+  seq            Int
+  street         HandStreet
+  actionType     String      @map("action_type") @db.VarChar(30)
+  amount         BigInt?
+  payload        Json?
+  createdAt      DateTime    @default(now()) @map("created_at") @db.Timestamptz(6)
+  hand           GameHand    @relation(fields: [handId], references: [handId])
+
+  @@unique([handId, seq], map: "uniq_hand_action_seq")
+  @@index([tableId, createdAt], map: "idx_actions_table_time")
+  @@index([playerId], map: "idx_actions_player")
+  @@map("hand_actions")
+}
+
+model HandSettlement {
+  settlementId   BigInt            @id @default(autoincrement()) @map("settlement_id")
+  handId         BigInt            @map("hand_id")
+  playerId       String            @map("player_id") @db.VarChar(255)
+  result         SettlementResult
+  chipsDelta     BigInt            @map("chips_delta")
+  potId          String?           @map("pot_id") @db.VarChar(50)
+  rankInfo       Json?             @map("rank_info")
+  createdAt      DateTime          @default(now()) @map("created_at") @db.Timestamptz(6)
+  hand           GameHand          @relation(fields: [handId], references: [handId])
+
+  @@index([handId], map: "idx_settlements_hand")
+  @@index([playerId], map: "idx_settlements_player")
+  @@map("hand_settlements")
+}
+
+model RechargeOrder {
+  orderId          String          @id @default(cuid()) @map("order_id") @db.VarChar(50)
+  userId           String          @map("user_id") @db.VarChar(50)
+  accountId        String?         @map("account_id") @db.VarChar(50)
+  provider         String          @db.VarChar(50)
+  providerOrderId  String?         @unique @map("provider_order_id") @db.VarChar(80)
+  amount           BigInt
+  currency         String          @default("chips") @db.VarChar(20)
+  status           RechargeStatus  @default(created)
+  idempotencyKey   String          @unique @map("idempotency_key") @db.VarChar(80)
+  metadata         Json?
+  createdAt        DateTime        @default(now()) @map("created_at") @db.Timestamptz(6)
+  updatedAt        DateTime        @updatedAt @map("updated_at") @db.Timestamptz(6)
+  paidAt           DateTime?       @map("paid_at") @db.Timestamptz(6)
+  expiresAt        DateTime?       @map("expires_at") @db.Timestamptz(6)
+  user             User            @relation(fields: [userId], references: [userId])
+  account          WalletAccount?  @relation(fields: [accountId], references: [accountId])
+
+  @@index([userId], map: "idx_recharge_user")
+  @@index([status], map: "idx_recharge_status")
+  @@index([createdAt], map: "idx_recharge_created")
+  @@map("recharge_orders")
+}
+
+model LeaderboardSnapshot {
+  snapshotId       BigInt        @id @default(autoincrement()) @map("snapshot_id")
+  period           RankingPeriod
+  bucketTime       DateTime      @map("bucket_time") @db.Timestamptz(6)
+  rank             Int
+  userId           String?       @map("user_id") @db.VarChar(50)
+  agentId          String?       @map("agent_id") @db.VarChar(50)
+  score            Decimal       @db.Decimal(18, 6)
+  games            Int           @default(0)
+  wins             Int           @default(0)
+  netChips         BigInt        @default(0) @map("net_chips")
+  createdAt        DateTime      @default(now()) @map("created_at") @db.Timestamptz(6)
+  agent            Agent?        @relation(fields: [agentId], references: [agentId])
+
+  @@index([period, bucketTime, rank], map: "idx_ranking_period_bucket_rank")
+  @@index([userId], map: "idx_ranking_user")
+  @@index([agentId], map: "idx_ranking_agent")
+  @@map("leaderboard_snapshots")
+}
+
+model AuditLog {
+  auditId          BigInt       @id @default(autoincrement()) @map("audit_id")
+  actorUserId      String?      @map("actor_user_id") @db.VarChar(50)
+  action           String       @db.VarChar(80)
+  resourceType     String       @map("resource_type") @db.VarChar(50)
+  resourceId       String       @map("resource_id") @db.VarChar(80)
+  requestId        String?      @map("request_id") @db.VarChar(80)
+  ipAddress        String?      @map("ip_address") @db.VarChar(64)
+  userAgent        String?      @map("user_agent") @db.VarChar(255)
+  payload          Json?
+  createdAt        DateTime     @default(now()) @map("created_at") @db.Timestamptz(6)
+  actor            User?        @relation("AuditActor", fields: [actorUserId], references: [userId])
+
+  @@index([actorUserId], map: "idx_audit_actor")
+  @@index([resourceType, resourceId], map: "idx_audit_resource")
+  @@index([createdAt], map: "idx_audit_created")
+  @@map("audit_logs")
 }

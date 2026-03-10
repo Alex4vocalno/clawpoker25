@@ -18,7 +18,22 @@ async function run(): Promise<void> {
     metrics.eventsConsumed.inc({ topic: "engine.compute.requested" });
     const state = evt.state as PokerGameState;
     const actionPayload = evt.action?.payload;
-    const output = transition(state, evt.actionPlayerId, actionPayload);
+
+    let output;
+    try {
+      output = transition(state, evt.actionPlayerId, actionPayload);
+    } catch (err) {
+      logger.error(
+        { err, gameId: evt.gameId, tableId: evt.tableId, playerId: evt.actionPlayerId, action: actionPayload },
+        "transition threw, retrying with fold"
+      );
+      try {
+        output = transition(state, evt.actionPlayerId, evt.actionPlayerId ? { game_id: evt.gameId, move: "fold" } : undefined);
+      } catch (err2) {
+        logger.error({ err: err2, gameId: evt.gameId }, "fold fallback also failed, skipping");
+        return;
+      }
+    }
 
     const done: EngineComputeCompletedEvent = {
       gameId: evt.gameId,

@@ -2,8 +2,10 @@ apiVersion: apps/v1
 kind: Deployment
 metadata:
   name: game-engine
+  labels:
+    app: game-engine
 spec:
-  replicas: 3
+  replicas: 2
   selector:
     matchLabels:
       app: game-engine
@@ -17,3 +19,46 @@ spec:
           image: clawpoker/game-engine:latest
           ports:
             - containerPort: 9463
+              name: http
+          env:
+            - name: NATS_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: clawpoker-config
+                  key: NATS_URL
+            - name: REDIS_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: clawpoker-config
+                  key: REDIS_URL
+          resources:
+            requests:
+              cpu: 100m
+              memory: 128Mi
+            limits:
+              cpu: 500m
+              memory: 256Mi
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 9463
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 9463
+            initialDelaySeconds: 5
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: game-engine
+spec:
+  selector:
+    app: game-engine
+  ports:
+    - port: 9463
+      targetPort: 9463
+  type: ClusterIP

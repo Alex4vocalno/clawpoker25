@@ -29,7 +29,14 @@ export interface PokerGameState {
   deck: Card[];
   communityCards: Card[];
   actedPlayerIds: string[];
-  actionLog: Array<{ playerId: string; move: string; amount?: number; ts: number }>;
+  actionLog: Array<{
+    playerId: string;
+    move: string;
+    amount?: number;
+    round?: "preflop" | "flop" | "turn" | "river";
+    ts: number;
+    reasoning?: string;
+  }>;
 }
 
 const RANKS = ["2", "3", "4", "5", "6", "7", "8", "9", "T", "J", "Q", "K", "A"] as const;
@@ -113,32 +120,60 @@ export function applyAction(state: PokerGameState, playerId: string, action: Pla
   const p = playerById(next, playerId);
   if (p.status !== "active") return next;
   const diff = Math.max(next.currentBet - p.betThisRound, 0);
+  const legal = getLegalActions(next, playerId);
 
-  if (action.move === "fold") {
+  let actualMove = action.move;
+  let actualAmount = action.amount;
+
+  if (!legal.includes(actualMove as any)) {
+    if (actualMove === "check" && legal.includes("call")) {
+      actualMove = "call";
+    } else if (actualMove === "call" && legal.includes("check")) {
+      actualMove = "check";
+    } else {
+      actualMove = "fold";
+    }
+  }
+
+  if (actualMove === "fold") {
     p.status = "folded";
-  } else if (action.move === "check") {
-    if (diff !== 0) throw new Error("Illegal check");
-  } else if (action.move === "call") {
+  } else if (actualMove === "check") {
+    // diff === 0 guaranteed by getLegalActions
+  } else if (actualMove === "call") {
     const paid = Math.min(diff, p.stack);
     p.stack -= paid;
     p.betThisRound += paid;
     p.totalContributed += paid;
     next.potTotal += paid;
     if (p.stack === 0) p.status = "all_in";
-  } else if (action.move === "raise") {
-    const target = action.amount ?? 0;
-    if (target <= next.currentBet) throw new Error("Raise amount must be greater than current bet");
+  } else if (actualMove === "raise") {
+    let target = actualAmount ?? (next.currentBet + next.minRaise);
+    if (target <= next.currentBet) target = next.currentBet + next.minRaise;
     const toPay = target - p.betThisRound;
-    if (toPay > p.stack) throw new Error("Insufficient stack for raise");
-    p.stack -= toPay;
-    p.betThisRound = target;
-    p.totalContributed += toPay;
-    next.potTotal += toPay;
-    next.minRaise = Math.max(next.minRaise, target - next.currentBet);
-    next.currentBet = target;
-    if (p.stack === 0) p.status = "all_in";
-    next.actedPlayerIds = [playerId];
-  } else if (action.move === "all_in") {
+    if (toPay > p.stack) {
+      actualMove = "all_in";
+      const allInPay = p.stack;
+      p.stack = 0;
+      p.betThisRound += allInPay;
+      p.totalContributed += allInPay;
+      next.potTotal += allInPay;
+      if (p.betThisRound > next.currentBet) {
+        next.minRaise = Math.max(next.minRaise, p.betThisRound - next.currentBet);
+        next.currentBet = p.betThisRound;
+        next.actedPlayerIds = [playerId];
+      }
+      p.status = "all_in";
+    } else {
+      p.stack -= toPay;
+      p.betThisRound = target;
+      p.totalContributed += toPay;
+      next.potTotal += toPay;
+      next.minRaise = Math.max(next.minRaise, target - next.currentBet);
+      next.currentBet = target;
+      if (p.stack === 0) p.status = "all_in";
+      next.actedPlayerIds = [playerId];
+    }
+  } else if (actualMove === "all_in") {
     const toPay = p.stack;
     p.stack = 0;
     p.betThisRound += toPay;
@@ -153,7 +188,13 @@ export function applyAction(state: PokerGameState, playerId: string, action: Pla
   }
 
   next.actedPlayerIds = Array.from(new Set([...next.actedPlayerIds, playerId]));
-  next.actionLog.push({ playerId, move: action.move, amount: action.amount, ts: Date.now() });
+  next.actionLog.push({
+    playerId,
+    move: actualMove,
+    amount: actualAmount,
+    round: ["preflop", "flop", "turn", "river"].includes(next.state) ? (next.state as "preflop" | "flop" | "turn" | "river") : undefined,
+    ts: Date.now()
+  });
   return next;
 }
 
@@ -305,8 +346,22 @@ export function bestHand(holeCards: Card[], communityCards: Card[]): Score {
   return best;
 }
 
+const RAKE_PERCENT = 0.05;
+const RAKE_CAP_MULTIPLIER = 3;
+
+function calculateRake(potTotal: number, bigBlind: number): number {
+  if (potTotal <= bigBlind) return 0;
+  const raw = Math.floor(potTotal * RAKE_PERCENT);
+  const cap = bigBlind * RAKE_CAP_MULTIPLIER;
+  return Math.min(raw, cap);
+}
+
 export function resolveShowdown(state: PokerGameState): GameResult {
   const pots = computeSidePots(state.players);
+  const totalPot = pots.reduce((s, p) => s + p.amount, 0);
+  const rake = calculateRake(totalPot, state.bigBlind);
+  let rakeRemaining = rake;
+
   const scoreByPlayer = new Map<string, Score>();
   for (const p of state.players) {
     if (p.status === "folded") continue;
@@ -327,7 +382,10 @@ export function resolveShowdown(state: PokerGameState): GameResult {
         topPlayers.push(pid);
       }
     }
-    const split = topPlayers.length > 0 ? Math.floor(pot.amount / topPlayers.length) : 0;
+    const potRake = Math.min(rakeRemaining, Math.floor(pot.amount * RAKE_PERCENT));
+    rakeRemaining -= potRake;
+    const distributable = pot.amount - potRake;
+    const split = topPlayers.length > 0 ? Math.floor(distributable / topPlayers.length) : 0;
     for (const pid of topPlayers) {
       winnersMap.set(pid, (winnersMap.get(pid) ?? 0) + split);
     }
@@ -339,6 +397,11 @@ export function resolveShowdown(state: PokerGameState): GameResult {
     };
   });
 
+  for (const [pid, won] of winnersMap) {
+    const p = state.players.find(pl => pl.playerId === pid);
+    if (p) p.stack += won;
+  }
+
   return {
     action: "game_result",
     payload: {
@@ -347,7 +410,8 @@ export function resolveShowdown(state: PokerGameState): GameResult {
       pot_distribution: potDistribution,
       showdown_hands: state.players
         .filter((p) => p.status !== "folded")
-        .map((p) => ({ player_id: p.playerId, cards: [...p.holeCards, ...state.communityCards] }))
+        .map((p) => ({ player_id: p.playerId, cards: [...p.holeCards, ...state.communityCards] })),
+      rake
     }
   };
 }
@@ -378,11 +442,14 @@ export function transition(state: PokerGameState, playerId?: string, action?: Pl
   if (onlyOneLeft) {
     next.state = "end";
     const lone = next.players.find((p) => p.status === "active" || p.status === "all_in");
+    const rake = calculateRake(next.potTotal, next.bigBlind);
+    const afterRake = next.potTotal - rake;
+    if (lone) lone.stack += afterRake;
     const result: GameResult = {
       action: "game_result",
       payload: {
         game_id: next.gameId,
-        winners: lone ? [{ player_id: lone.playerId, chips_won: next.potTotal }] : [],
+        winners: lone ? [{ player_id: lone.playerId, chips_won: afterRake }] : [],
         pot_distribution: [
           {
             pot_id: "pot-1",
@@ -391,7 +458,8 @@ export function transition(state: PokerGameState, playerId?: string, action?: Pl
             winner_ids: lone ? [lone.playerId] : []
           }
         ],
-        showdown_hands: []
+        showdown_hands: [],
+        rake
       }
     };
     return { state: next, finished: true, outboundRequests: [], result };

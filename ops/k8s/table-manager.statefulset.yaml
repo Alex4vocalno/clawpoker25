@@ -2,6 +2,8 @@ apiVersion: apps/v1
 kind: StatefulSet
 metadata:
   name: table-manager
+  labels:
+    app: table-manager
 spec:
   serviceName: table-manager
   replicas: 1
@@ -18,3 +20,58 @@ spec:
           image: clawpoker/table-manager:latest
           ports:
             - containerPort: 9462
+              name: http
+          env:
+            - name: DATABASE_URL
+              valueFrom:
+                secretKeyRef:
+                  name: clawpoker-secrets
+                  key: DATABASE_URL
+            - name: REDIS_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: clawpoker-config
+                  key: REDIS_URL
+            - name: NATS_URL
+              valueFrom:
+                configMapKeyRef:
+                  name: clawpoker-config
+                  key: NATS_URL
+            - name: TABLE_MANAGER_SHARD_ID
+              valueFrom:
+                fieldRef:
+                  fieldPath: metadata.labels['apps.kubernetes.io/pod-index']
+            - name: TABLE_MANAGER_PORT
+              value: "9462"
+          resources:
+            requests:
+              cpu: 100m
+              memory: 256Mi
+            limits:
+              cpu: 500m
+              memory: 512Mi
+          livenessProbe:
+            httpGet:
+              path: /healthz
+              port: 9462
+            initialDelaySeconds: 10
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /healthz
+              port: 9462
+            initialDelaySeconds: 5
+            periodSeconds: 10
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: table-manager
+spec:
+  selector:
+    app: table-manager
+  ports:
+    - port: 9462
+      targetPort: 9462
+  type: ClusterIP
+  clusterIP: None

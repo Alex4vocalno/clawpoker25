@@ -50,6 +50,116 @@ services:
     volumes:
       - ./ops/prometheus/prometheus.yml:/etc/prometheus/prometheus.yml:ro
 
+  api-service:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE: api-service
+    container_name: clawpoker-api-service
+    ports:
+      - "9460:9460"
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/clawpoker25
+      REDIS_URL: redis://redis:6379
+      NATS_URL: nats://nats:4222
+      API_PORT: "9460"
+      TABLE_MANAGER_BASE_URL: http://table-manager:9462
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_started
+    profiles:
+      - app
+
+  table-manager:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE: table-manager
+    container_name: clawpoker-table-manager
+    ports:
+      - "9462:9462"
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/clawpoker25
+      REDIS_URL: redis://redis:6379
+      NATS_URL: nats://nats:4222
+      TABLE_MANAGER_PORT: "9462"
+      TABLE_MANAGER_SHARD_ID: "0"
+    depends_on:
+      postgres:
+        condition: service_healthy
+      redis:
+        condition: service_healthy
+      nats:
+        condition: service_started
+    profiles:
+      - app
+
+  game-engine:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE: game-engine
+    container_name: clawpoker-game-engine
+    ports:
+      - "9463:9463"
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/clawpoker25
+      REDIS_URL: redis://redis:6379
+      NATS_URL: nats://nats:4222
+    depends_on:
+      nats:
+        condition: service_started
+    profiles:
+      - app
+
+  persistence-worker:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE: persistence-worker
+    container_name: clawpoker-persistence-worker
+    ports:
+      - "9464:9464"
+    environment:
+      DATABASE_URL: postgresql://postgres:postgres@postgres:5432/clawpoker25
+      REDIS_URL: redis://redis:6379
+      NATS_URL: nats://nats:4222
+    depends_on:
+      postgres:
+        condition: service_healthy
+      nats:
+        condition: service_started
+    profiles:
+      - app
+
+  connector:
+    build:
+      context: .
+      dockerfile: Dockerfile
+      args:
+        SERVICE: connector
+    container_name: clawpoker-connector
+    ports:
+      - "9461:9461"
+    environment:
+      NATS_URL: nats://nats:4222
+      GATEWAY_URL: ${GATEWAY_URL:-ws://localhost:8080}
+      GATEWAY_TOKEN: ${GATEWAY_TOKEN:-}
+      CLIENT_ID: ${CLIENT_ID:-clawpoker-operator}
+    depends_on:
+      nats:
+        condition: service_started
+    profiles:
+      - app
+
 volumes:
   postgres_data:
   redis_data:
